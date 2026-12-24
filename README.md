@@ -8,30 +8,15 @@ A lightweight OpenCode V2 plugin for **KV-cache-preserving inline context compac
 2. **Full subagent isolation:** Works independently per session (`main` agent and spawned subagents) without leaking compaction prompts across sessions.
 3. **Zero external LLM calls:** Uses the active session's warm cache to summarize its own state and seamlessly continue working.
 
-## Installation & Configuration
+## Installation
 
-Disable OpenCode's built-in compaction and register the plugin in your `opencode.jsonc`:
+1. Clone this repository into your OpenCode config directory:
 
-```jsonc
-{
-  "compaction": {
-    "auto": false,
-    "prune": false
-  },
-  "plugins": [
-    {
-      "package": "https://github.com/maxkain/opencode-smart-cache-compact",
-      "options": {
-        "threshold": "80%" // Supports percentage ("80%") or fixed token count (80000)
-      }
-    }
-  ]
-}
+```bash
+git clone https://github.com ~/.config/opencode/smart-cache-compact
 ```
 
-### Local Installation
-
-Clone the repository anywhere on your machine and reference the local directory path:
+2. Disable built-in compaction and register the local package path in `~/.config/opencode/opencode.jsonc`:
 
 ```jsonc
 {
@@ -41,9 +26,9 @@ Clone the repository anywhere on your machine and reference the local directory 
   },
   "plugins": [
     {
-      "package": "/path/to/opencode-smart-cache-compact",
+      "package": "{env:HOME}/.config/opencode/smart-cache-compact",
       "options": {
-        "threshold": "55%"
+        "threshold": "80%" // a fixed token count (e.g. 55000) or a percentage string (e.g. "55%")
       }
     }
   ]
