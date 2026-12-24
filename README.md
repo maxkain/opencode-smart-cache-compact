@@ -20,7 +20,7 @@ Disable OpenCode's built-in compaction and register the plugin in your `opencode
   },
   "plugins": [
     {
-      "package": "github:maxkain/opencode-smart-cache-compact",
+      "package": "https://github.com/maxkain/opencode-smart-cache-compact",
       "options": {
         "threshold": "80%" // Supports percentage ("80%") or fixed token count (80000)
       }
