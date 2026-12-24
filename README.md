@@ -13,7 +13,7 @@ A lightweight OpenCode V2 plugin for **KV-cache-preserving inline context compac
 1. Clone this repository into your OpenCode config directory:
 
 ```bash
-git clone https://github.com ~/.config/opencode/smart-cache-compact
+git clone https://github.com/maxkain/opencode-smart-cache-compact ~/.config/opencode/smart-cache-compact
 ```
 
 2. Disable built-in compaction and register the local package path in `~/.config/opencode/opencode.jsonc`:
