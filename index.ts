@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 const DEFAULT_THRESHOLD: number | string = "80%";
 const FALLBACK_CONTEXT_SIZE = 100000;
-const SYSTEM_OVERHEAD_TOKENS = 4000;
-const CHARS_PER_TOKEN = 2.5;
+const SYSTEM_OVERHEAD_TOKENS = 9000;
+const CHARS_PER_TOKEN = 2.2;
 const SUMMARY_MARKER = "=== CONTEXT_SUMMARY_CHECKPOINT ===";
 const COMPACT_NOTICE_PREFIX = "SYSTEM NOTICE: Context memory limit reached.";
 const PLUGIN_ID = "opencode-smart-cache-compact";
