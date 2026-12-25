@@ -40,7 +40,7 @@ function resolveTokenLimit(threshold: number | string, contextSize: number): num
 }
 
 export default Plugin.define({
-  id: "local.smart-cache-compact",
+  id: "opencode-smart-cache-compact",
   async setup(context: any, pluginOptions?: any) {
     const projectDir = context?.directory || context?.location?.directory
 

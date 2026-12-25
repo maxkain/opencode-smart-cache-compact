@@ -8,6 +8,14 @@
     ".": "./index.ts",
     "./server": "./index.ts"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxkain/opencode-smart-cache-compact"
+  },
+  "files": [
+    "index.ts",
+    "README.md"
+  ],
   "keywords": [
     "opencode",
     "opencode-plugin",
