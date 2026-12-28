@@ -1,6 +1,6 @@
 {
   "name": "opencode-smart-cache-compact",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "KV-cache-preserving inline context compaction plugin for OpenCode V2 (ideal for local LLM servers like ik_llama.cpp, llama.cpp, and Ollama).",
   "type": "module",
   "main": "./index.ts",
