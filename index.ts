@@ -109,7 +109,7 @@ function buildCompactPrompt(): string {
     "2. Write a comprehensive, high-density technical checkpoint preserving ALL critical context so no details are lost after history wipe:",
     "   - ORIGINAL TASK (VERBATIM): Copy the exact initial user request and all explicit constraints/rules word-for-word (if a previous checkpoint exists, carry its ORIGINAL TASK forward unchanged).",
     "   - KEY CONTEXT & FINDINGS: Relevant code snippets, data structures, API contracts, architectural details, and discovered facts.",
-    "   - COMPLETED (DO NOT REPEAT): Exact files already read/edited, commands run, and verified results.",
+    "   - COMPLETED (DO NOT REPEAT): Exact files already read/edited, commands run, and full outcomes/outputs of completed subtasks.",
     "   - NEXT REMAINING STEPS: List exact unfinished actions required to complete ORIGINAL TASK, or write `NONE` if and only if the entire ORIGINAL TASK is 100% solved.",
     "3. EXECUTION RULE (MANDATORY):",
     "   - If NEXT REMAINING STEPS is `NONE` (or requires no further tools, only final synthesis): write the final response right after the checkpoint and stop.",
