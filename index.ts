@@ -111,9 +111,9 @@ function buildCompactPrompt(): string {
     "   - KEY CONTEXT & FINDINGS: Relevant code snippets, data structures, API contracts, architectural details, and discovered facts.",
     "   - COMPLETED (DO NOT REPEAT): Exact files already read/edited, commands run, and verified results.",
     "   - NEXT REMAINING STEPS: List exact unfinished actions required to complete ORIGINAL TASK, or write `NONE` if and only if the entire ORIGINAL TASK is 100% solved.",
-    "3. CONTINUATION RULE (STRICT):",
-    "   - If NEXT REMAINING STEPS is NOT `NONE`: do NOT end your turn—immediately invoke the next required tool call in this exact same turn to execute step 1 of NEXT REMAINING STEPS.",
-    "   - ONLY if NEXT REMAINING STEPS is `NONE`: write the final response and do NOT call any tools."
+    "3. EXECUTION RULE (MANDATORY):",
+    "   - If NEXT REMAINING STEPS is `NONE`: write the final response and stop.",
+    "   - Otherwise: you MUST invoke the required tool for step 1 right now at the end of this message to keep the session active. Your turn is NOT finished until the tool call is emitted."
   ].join("\n")
 }
 
