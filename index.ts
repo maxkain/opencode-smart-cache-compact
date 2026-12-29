@@ -112,7 +112,7 @@ function buildCompactPrompt(): string {
     "   - COMPLETED (DO NOT REPEAT): Exact files already read/edited, commands run, and verified results.",
     "   - NEXT REMAINING STEPS: List exact unfinished actions required to complete ORIGINAL TASK, or write `NONE` if and only if the entire ORIGINAL TASK is 100% solved.",
     "3. EXECUTION RULE (MANDATORY):",
-    "   - If NEXT REMAINING STEPS is `NONE`: write the final response and stop.",
+    "   - If NEXT REMAINING STEPS is `NONE` (or requires no further tools, only final synthesis): write the final response right after the checkpoint and stop.",
     "   - Otherwise: you MUST invoke the required tool for step 1 right now at the end of this message to keep the session active. Your turn is NOT finished until the tool call is emitted."
   ].join("\n")
 }
