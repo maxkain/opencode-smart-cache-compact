@@ -5,9 +5,10 @@ import { join } from "node:path"
 
 const DEFAULT_THRESHOLD: number | string = "80%"
 const FALLBACK_CONTEXT_SIZE = 100000
-const SYSTEM_OVERHEAD_TOKENS = 9000
+const SYSTEM_OVERHEAD_TOKENS = 7000
 const CHARS_PER_TOKEN = 4.0
-const SUMMARY_MARKER = "=== CONTEXT_SUMMARY_CHECKPOINT ==="
+const SUMMARY_MARKER = "[CONTEXT_SUMMARY_CHECKPOINT]"
+const SUMMARY_END_MARKER = SUMMARY_MARKER.replace("[", "[/")
 const MANUAL_TRIGGER_MARKER = "=== MANUAL_CONTEXT_SUMMARY_CHECKPOINT ==="
 
 function readThresholdFromConfig(projectDir?: string): number | string | undefined {
@@ -39,31 +40,13 @@ function resolveTokenLimit(threshold: number | string, contextSize: number): num
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 55000
 }
 
-function extractCleanText(msg: any): string {
-  const content = msg?.parts ?? msg?.content
-  let rawText = ""
-
-  if (typeof content === "string") {
-    rawText = content
-  } else if (Array.isArray(content)) {
-    const firstText = content.find(
-      (p) => typeof p === "string" || (p?.type === "text" && typeof p?.text === "string")
-    )
-    rawText = typeof firstText === "string" ? firstText : firstText?.text ?? ""
-  }
-
-  return rawText.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, "").trim()
-}
-
 function isSummaryCheckpoint(msg: any): boolean {
-  const clean = extractCleanText(msg)
-  if (clean) return clean.startsWith(SUMMARY_MARKER)
+  if (!msg) return false
   return JSON.stringify(msg).includes(SUMMARY_MARKER)
 }
 
 function isManualTrigger(msg: any): boolean {
-  const clean = extractCleanText(msg)
-  if (clean) return clean.startsWith(MANUAL_TRIGGER_MARKER)
+  if (!msg) return false
   return JSON.stringify(msg).includes(MANUAL_TRIGGER_MARKER)
 }
 
@@ -98,32 +81,37 @@ function getExactContextTokens(messages: any[], wasTrimmed: boolean): number {
 
 function buildCompactPrompt(): string {
   return [
-    "SYSTEM NOTICE: Context limit reached. All prior messages will be wiped and replaced solely by your visible output below.",
-    "CRITICAL INSTRUCTION FOR REASONING MODELS: Do NOT draft, outline, or rehearse the summary inside your `<think>` / reasoning block. Keep internal reasoning empty, and stream the filled template directly into your visible response.",
-    "Fill in the exact template below starting on line 1 with zero preamble and zero tool calls:",
+    "SYSTEM NOTICE: Context limit reached. Output a dense, lossless visible checkpoint in `content` (max ~500 words) AND invoke the next tool in this single turn.",
+    `1. Reasoning (\`<think>\`): Brief (under 100 words) to verify the exact initial task, critical findings, and next tool call. NEVER write \`${SUMMARY_MARKER}\` or draft the summary inside \`<think>\`—thinking is discarded!`,
+    `2. Visible text (\`content\`): REQUIRED—output the block starting with \`${SUMMARY_MARKER}\` on line 1, and put TWO newlines (a completely blank line) after the last item of \`## NEXT REMAINING STEPS\` so \`${SUMMARY_END_MARKER}\` sits flush-left outside any list:`,
     "",
     SUMMARY_MARKER,
     "## ORIGINAL TASK (VERBATIM)",
-    "[Copy the exact initial user prompt and explicit constraints word-for-word; if a previous checkpoint exists, copy its ORIGINAL TASK unchanged]",
+    "[Exact initial task and all explicit user constraints word-for-word; carry forward unchanged from any prior checkpoint]",
     "",
     "## KEY CONTEXT & FINDINGS",
-    "[Concrete file paths, line numbers, code snippets, data structures, API contracts, and verified facts]",
+    "[Dense bullets: exact file paths, line numbers, API signatures/schemas, root causes, and user decisions—keep critical technical facts, NO multi-line code dumps]",
     "",
     "## COMPLETED (DO NOT REPEAT)",
-    "[Exact files read/edited, commands run, and full outcomes of finished subtasks]",
+    "[Dense bullets of verified finished work: exact files modified/created, commands run, and confirmed results—treat this section as ground truth after resume; do NOT re-read or re-verify these items]",
     "",
     "## NEXT REMAINING STEPS",
-    "[Numbered list of exact unfinished actions required to complete ORIGINAL TASK, or write `NONE` if 100% solved]"
+    "1. [Immediate action 1 — execute directly without re-checking COMPLETED items]",
+    "2. [Action 2]",
+    "",
+    SUMMARY_END_MARKER,
+    "",
+    `3. Tool call (\`tool_calls\`): ONLY AFTER writing \`${SUMMARY_END_MARKER}\` in visible \`content\`, emit the tool call for step 1 of \`NEXT REMAINING STEPS\` in this same turn (unless \`NEXT REMAINING STEPS\` is \`NONE\`).`
   ].join("\n")
 }
 
 export default Plugin.define({
   id: "opencode-smart-cache-compact",
   async setup(context: any, pluginOptions?: any) {
-    const projectDir = context?.directory || context?.location?.directory
+    const projectDir = context?.location?.directory || context?.directory
     const compactTriggeredSessions = new Set<string>()
-    const latestSessionMeta = new Map<string, { agent?: string; model?: any }>()
-    const textPartsById = new Map<string, string>()
+    const streamBuffers = new Map<string, string>()
+    const lastCompactionTime = new Map<string, number>()
 
     await context.session.hook("context", async (event: any) => {
       const messages = event?.messages
@@ -134,14 +122,6 @@ export default Plugin.define({
         messages[messages.length - 1]?.info?.sessionID ??
         messages[messages.length - 1]?.sessionID
 
-      if (sessionID) {
-        const lastInfo = messages[messages.length - 1]?.info ?? messages[messages.length - 1]
-        latestSessionMeta.set(sessionID, {
-          agent: lastInfo?.agent ?? event?.agent,
-          model: lastInfo?.model ?? event?.model,
-        })
-      }
-
       const opts = pluginOptions ?? context?.plugin?.options ?? context?.options ?? {}
       const threshold: number | string =
         opts.threshold ?? readThresholdFromConfig(projectDir) ?? DEFAULT_THRESHOLD
@@ -149,7 +129,7 @@ export default Plugin.define({
       const contextSize = event?.model?.limit?.context || FALLBACK_CONTEXT_SIZE
       const tokenLimit = resolveTokenLimit(threshold, contextSize)
 
-      // 1. Find the latest assistant message starting strictly with the summary checkpoint
+      // 1. Find the latest assistant checkpoint message
       let summaryIndex = -1
       for (let i = messages.length - 1; i >= 0; i--) {
         const msg = messages[i]
@@ -160,11 +140,37 @@ export default Plugin.define({
         }
       }
 
-      // 2. Trim ALL old messages prior to the latest checkpoint (including the initial user message)
+      // 2. Trim ALL old messages prior to the latest checkpoint
       let wasTrimmed = false
       if (summaryIndex > 0) {
         messages.splice(0, summaryIndex)
         wasTrimmed = true
+      }
+
+      // 2.5 Never compact again until at least 4 new messages (2 full turns) happen after the checkpoint
+      if (summaryIndex !== -1 && messages.length < 5) {
+        return
+      }
+
+      // Clean up any trailing duplicate SUMMARY_MARKER emitted by the model
+      if (messages[0] && Array.isArray(messages[0].parts)) {
+        for (const p of messages[0].parts) {
+          if (typeof p?.text === "string") {
+            const firstIdx = p.text.indexOf(SUMMARY_MARKER)
+            if (firstIdx !== -1) {
+              const secondIdx = p.text.indexOf(SUMMARY_MARKER, firstIdx + SUMMARY_MARKER.length)
+              if (secondIdx !== -1) {
+                p.text = p.text.slice(0, secondIdx).trimEnd()
+              }
+            }
+          }
+        }
+      }
+
+      const now = Date.now()
+      const lastTime = sessionID ? lastCompactionTime.get(sessionID) ?? 0 : 0
+      if (now - lastTime < 15000) {
+        return
       }
 
       const lastMsg = messages[messages.length - 1]
@@ -177,107 +183,105 @@ export default Plugin.define({
           lastStr.includes('"status":"running"') ||
           lastStr.includes('"status":"pending"'))
 
-      // 2.5 Check if a manual compaction trigger was emitted by the assistant
+      // 3. Check for manual compaction trigger
       const recentAssistant = [...messages]
         .slice(-2)
         .reverse()
         .find((m) => (m?.role ?? m?.info?.role) === "assistant")
 
       if (recentAssistant && isManualTrigger(recentAssistant) && !isPendingTool) {
-        if (sessionID) compactTriggeredSessions.add(sessionID)
+        if (sessionID) {
+          compactTriggeredSessions.add(sessionID)
+          lastCompactionTime.set(sessionID, now)
+        }
         messages.push({
           role: "user",
-          content: [{ type: "text", text: buildCompactPrompt() }]
+          content: [{ type: "text", text: buildCompactPrompt() }],
         })
         return
       }
 
-      // 3. Estimate total active tokens using exact OpenCode token telemetry
+      // 4. Trigger automatic compaction when token threshold is reached
       const totalTokens = getExactContextTokens(messages, wasTrimmed)
 
-      // 4. Append a clean user checkpoint instruction when threshold is reached (and no tool call is mid-flight)
       if (totalTokens >= tokenLimit && !isPendingTool) {
-        if (sessionID) compactTriggeredSessions.add(sessionID)
+        if (sessionID) {
+          compactTriggeredSessions.add(sessionID)
+          lastCompactionTime.set(sessionID, now)
+        }
         messages.push({
           role: "user",
-          content: [{ type: "text", text: buildCompactPrompt() }]
+          content: [{ type: "text", text: buildCompactPrompt() }],
         })
       }
     })
 
+    const resumePrimarySession = async (sid: string, bufferedText: string) => {
+      // Do NOT auto-prompt child subagent sessions
+      try {
+        const sessionInfo = await context.session.get({ sessionID: sid })
+        if (sessionInfo?.parentID) return
+      } catch {}
+
+      // Skip ONLY if the model explicitly finished all remaining steps
+      if (/NEXT REMAINING STEPS[\s:*`#-]*NONE\b/i.test(bufferedText)) return
+
+      await new Promise((r) => setTimeout(r, 400))
+      try {
+        await context.session.prompt({
+          sessionID: sid,
+          text: "Continue executing NEXT REMAINING STEPS.",
+        })
+      } catch {
+        await new Promise((r) => setTimeout(r, 800))
+        try {
+          await context.session.prompt({
+            sessionID: sid,
+            text: "Continue executing NEXT REMAINING STEPS.",
+          })
+        } catch {}
+      }
+    }
+
     const controller = new AbortController()
     ;(async () => {
-      try {
-        const sub = context.event.subscribe({
-          signal: controller.signal,
-          types: ["message.part.updated", "message.part.delta", "session.execution.succeeded"],
-        })
+      while (!controller.signal.aborted) {
+        try {
+          const stream = context.event.subscribe({
+            signal: controller.signal,
+          })
 
-        for await (const ev of sub) {
-          const type = ev?.type
-          const data = ev?.data ?? {}
-          const sid = data?.sessionID
+          for await (const ev of stream) {
+            const data = ev?.data ?? {}
+            const sid: string | undefined = data.sessionID ?? data.session?.id
 
-          // Track visible text parts (strictly ignoring reasoning/thinking)
-          if (type === "message.part.updated" || type === "message.part.delta") {
-            const part = data?.part ?? data
-            if (part?.type === "reasoning" || data?.field === "reasoning") continue
+            if (!sid || !compactTriggeredSessions.has(sid)) continue
 
-            const partId = String(part?.id ?? data?.partID ?? "")
-            if (partId) {
-              if (typeof part?.text === "string") {
-                textPartsById.set(partId, part.text)
-              } else if (typeof data?.delta === "string") {
-                textPartsById.set(partId, (textPartsById.get(partId) ?? "") + data.delta)
+            if (ev?.type !== "session.execution.succeeded") {
+              const part = data.part ?? data
+              if (part?.type !== "reasoning" && data.field !== "reasoning") {
+                if (typeof part?.text === "string" && part.text.length > 0) {
+                  streamBuffers.set(sid, part.text)
+                } else if (typeof data.delta === "string" && data.delta.length > 0) {
+                  streamBuffers.set(sid, (streamBuffers.get(sid) ?? "") + data.delta)
+                }
               }
+              continue
             }
-          }
 
-          // When session finishes generating the checkpoint, send continuation prompt
-          if (type === "session.execution.succeeded" && sid && compactTriggeredSessions.has(sid)) {
             compactTriggeredSessions.delete(sid)
+            const bufferedText = streamBuffers.get(sid) ?? ""
+            streamBuffers.delete(sid)
 
-            // Check if the generated checkpoint explicitly states `NEXT REMAINING STEPS: NONE`
-            let latestText = ""
-            for (const txt of textPartsById.values()) {
-              if (txt.includes(SUMMARY_MARKER)) latestText = txt
-            }
-            textPartsById.clear()
-
-            const isFullyDone =
-              latestText.includes("NEXT REMAINING STEPS") &&
-              /NEXT REMAINING STEPS[\s:*`#-]*NONE\b/i.test(latestText)
-
-            if (isFullyDone) continue
-
-            // Brief pause so OpenCode finishes tearing down the previous execution lock
-            await new Promise((r) => setTimeout(r, 250))
-
-            const meta = latestSessionMeta.get(sid)
-            const continueText = "Continue executing NEXT REMAINING STEPS."
-
-            try {
-              await context.session.prompt({
-                sessionID: sid,
-                ...(meta?.agent ? { agent: meta.agent } : {}),
-                ...(meta?.model ? { model: meta.model } : {}),
-                parts: [{ type: "text", text: continueText }],
-              })
-            } catch {
-              try {
-                await context.session.prompt({
-                  sessionID: sid,
-                  text: continueText,
-                  ...(meta?.agent ? { agent: meta.agent } : {}),
-                  ...(meta?.model ? { model: meta.model } : {}),
-                })
-              } catch {}
-            }
+            void resumePrimarySession(sid, bufferedText)
           }
+        } catch {
+          if (controller.signal.aborted) break
+          await new Promise((r) => setTimeout(r, 500))
         }
-      } catch {}
+      }
     })()
 
     return () => controller.abort()
-  }
+  },
 })
