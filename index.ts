@@ -86,6 +86,7 @@ function buildCompactPrompt(): string {
   const paths = [
     join(homedir(), ".config", "opencode", "smart-cache-compact", "prompt.md"),
     join(__dirname, "prompt.md"),
+    join(__dirname, "..", "prompt.md"),
   ]
 
   for (const promptPath of paths) {
