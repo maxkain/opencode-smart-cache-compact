@@ -1,7 +1,8 @@
 import { Plugin } from "@opencode/plugin"
 import { readFileSync, existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const DEFAULT_THRESHOLD: number | string = "80%"
 const FALLBACK_CONTEXT_SIZE = 100000
@@ -9,7 +10,7 @@ const SYSTEM_OVERHEAD_TOKENS = 7000
 const CHARS_PER_TOKEN = 4.0
 const SUMMARY_MARKER = "[CONTEXT_SUMMARY_CHECKPOINT]"
 const SUMMARY_END_MARKER = SUMMARY_MARKER.replace("[", "[/")
-const MANUAL_TRIGGER_MARKER = "=== MANUAL_CONTEXT_SUMMARY_CHECKPOINT ==="
+const MANUAL_TRIGGER_MARKER = "MANUAL_CONTEXT_SUMMARY_CHECKPOINT:"
 
 function readThresholdFromConfig(projectDir?: string): number | string | undefined {
   const paths = [
@@ -79,30 +80,28 @@ function getExactContextTokens(messages: any[], wasTrimmed: boolean): number {
   return Math.ceil(JSON.stringify(messages).length / CHARS_PER_TOKEN) + SYSTEM_OVERHEAD_TOKENS
 }
 
+const __dirname = dirname(fileURLToPath(import.meta.url))
+
 function buildCompactPrompt(): string {
-  return [
-    "SYSTEM NOTICE: Context limit reached. Output a dense, lossless visible checkpoint in `content` (max ~500 words) AND invoke the next tool in this single turn.",
-    `1. Reasoning (\`<think>\`): Brief (under 100 words) to verify the exact initial task, critical findings, and next tool call. NEVER write \`${SUMMARY_MARKER}\` or draft the summary inside \`<think>\`—thinking is discarded!`,
-    `2. Visible text (\`content\`): REQUIRED—output the block starting with \`${SUMMARY_MARKER}\` on line 1, and put TWO newlines (a completely blank line) after the last item of \`## NEXT REMAINING STEPS\` so \`${SUMMARY_END_MARKER}\` sits flush-left outside any list:`,
-    "",
-    SUMMARY_MARKER,
-    "## ORIGINAL TASK (VERBATIM)",
-    "[Exact initial task and all explicit user constraints word-for-word; carry forward unchanged from any prior checkpoint]",
-    "",
-    "## KEY CONTEXT & FINDINGS",
-    "[Dense bullets: exact file paths, line numbers, API signatures/schemas, root causes, and user decisions—keep critical technical facts, NO multi-line code dumps]",
-    "",
-    "## COMPLETED (DO NOT REPEAT)",
-    "[Dense bullets of verified finished work: exact files modified/created, commands run, and confirmed results—treat this section as ground truth after resume; do NOT re-read or re-verify these items]",
-    "",
-    "## NEXT REMAINING STEPS",
-    "1. [Immediate action 1 — execute directly without re-checking COMPLETED items]",
-    "2. [Action 2]",
-    "",
-    SUMMARY_END_MARKER,
-    "",
-    `3. Tool call (\`tool_calls\`): ONLY AFTER writing \`${SUMMARY_END_MARKER}\` in visible \`content\`, emit the tool call for step 1 of \`NEXT REMAINING STEPS\` in this same turn (unless \`NEXT REMAINING STEPS\` is \`NONE\`).`
-  ].join("\n")
+  const paths = [
+    join(homedir(), ".config", "opencode", "smart-cache-compact", "prompt.md"),
+    join(__dirname, "prompt.md"),
+  ]
+
+  for (const promptPath of paths) {
+    try {
+      if (!existsSync(promptPath)) continue
+      const raw = readFileSync(promptPath, "utf-8")
+      const cleaned = raw.replace(/^---[\s\S]*?---\s*/, "").trim()
+      if (cleaned.length > 0) {
+        return cleaned
+          .replaceAll("#SUMMARY_MARKER", SUMMARY_MARKER)
+          .replaceAll("#SUMMARY_END_MARKER", SUMMARY_END_MARKER)
+      }
+    } catch {}
+  }
+
+  return `${SUMMARY_MARKER}\nSummarize the task and continue.\n${SUMMARY_END_MARKER}`
 }
 
 export default Plugin.define({
