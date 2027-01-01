@@ -93,7 +93,7 @@ function buildCompactPrompt(): string {
     try {
       if (!existsSync(promptPath)) continue
       const raw = readFileSync(promptPath, "utf-8")
-      const cleaned = raw.replace(/^---[\s\S]*?---\s*/, "").trim()
+      const cleaned = raw.trim()
       if (cleaned.length > 0) {
         return cleaned
           .replaceAll("#SUMMARY_MARKER", SUMMARY_MARKER)
